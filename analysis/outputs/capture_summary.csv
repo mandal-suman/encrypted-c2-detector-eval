@@ -1,0 +1,4 @@
+capture_id,cell,interval_s,jitter_pct,captures_per_condition,capture_duration_s,victim_traces_nested_in_capture,c2_connection_starts,interval_samples
+TQHC2-202607-D-i30-j0,D_i30_j0,30,0,1,1156.227088,15,540,525
+TQHC2-202607-D-i30-j30,D_i30_j30,30,30,1,1159.114931,15,467,452
+TQHC2-202607-D-i30-j70,D_i30_j70,30,70,1,1159.219871,15,398,383
