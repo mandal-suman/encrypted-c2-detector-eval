@@ -138,8 +138,15 @@ def validate_archive(path: Path) -> tuple[zipfile.ZipFile, str]:
         f"Testbed D. Expected {EXPECTED_SHA256}; received {digest}. Audit any "
         "different archive and update the pin deliberately before using it.",
     )
-    zf = zipfile.ZipFile(path, "r")
-    corrupt_member = zf.testzip()
+    try:
+        zf = zipfile.ZipFile(path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValidationError(f"Invalid ZIP archive: {path}") from exc
+    try:
+        corrupt_member = zf.testzip()
+    except Exception:
+        zf.close()
+        raise
     if corrupt_member is not None:
         zf.close()
         raise ValidationError(f"ZIP CRC validation failed: {corrupt_member}")
@@ -232,8 +239,8 @@ def load_and_validate_cells(zf: zipfile.ZipFile) -> tuple[dict[str, dict[str, An
             "n_benign": sum(x == "benign" for x in labels.values()),
         })
 
-    require(total_rows == 11_528, f"Expected 11,528 Testbed D flows; found {total_rows}")
-    require(dict(all_labels) == {"malicious_c2": 1_964, "benign": 9_564},
+    require(total_rows == EXPECTED_TOTAL_FLOWS, f"Expected 11,528 Testbed D flows; found {total_rows}")
+    require(dict(all_labels) == EXPECTED_ALL_LABELS,
             f"Unexpected aggregate label counts: {dict(all_labels)}")
     return cells, {"n_cells": len(cells), "n_flows": total_rows,
                    "label_counts": dict(all_labels), "cells": cell_summary}
@@ -264,7 +271,7 @@ def build_tls13_tcp_table(cells: dict[str, dict[str, Any]]) -> pd.DataFrame:
     require(label_counts.get("malicious_c2", 0) == EXPECTED_TLS13_TCP["c2"], "C2 subset count mismatch")
     require(label_counts.get("benign", 0) == EXPECTED_TLS13_TCP["benign"], "Benign subset count mismatch")
     require(df.uid.is_unique, "TLS 1.3/TCP UID is not unique")
-    require(df.cell.nunique() == 12, "TLS 1.3/TCP subset must cover 12 capture cells")
+    require(df.cell.nunique() == len(EXPECTED_CELLS), "TLS 1.3/TCP subset must cover 12 capture cells")
     for col in ("duration", "orig_bytes", "resp_bytes", "orig_pkts", "resp_pkts"):
         values = df[col].to_numpy(dtype=float)
         require(np.isfinite(values).all(), f"Non-finite feature values: {col}")
@@ -395,9 +402,12 @@ def compute_feature_ablation(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFra
     y = df.y.to_numpy(dtype=int)
     groups = df.cell.to_numpy()
     require(set(np.unique(y)) == {0, 1}, "Both classes must be present")
-    require(len(np.unique(groups)) == 12, "Expected 12 capture-cell groups")
+    require(len(np.unique(groups)) == len(EXPECTED_CELLS), "Expected 12 capture-cell groups")
     prevalence = float(y.mean())
-    require(abs(prevalence - (1_919 / 9_919)) < 1e-12, "Unexpected class prevalence")
+    require(
+        abs(prevalence - (EXPECTED_TLS13_TCP["c2"] / EXPECTED_TLS13_TCP["n"])) < 1e-12,
+        "Unexpected class prevalence",
+    )
 
     splitter = LeaveOneGroupOut()
     summary_rows: list[dict[str, Any]] = []
@@ -502,7 +512,7 @@ def style_axes(ax: plt.Axes) -> None:
     ax.spines["right"].set_visible(False)
 
 
-def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame, boot: pd.DataFrame,
+def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame,
                  ablation: pd.DataFrame, by_cell: pd.DataFrame,
                  prevalence_values: dict[str, float], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -541,7 +551,6 @@ def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame, boot: pd.DataFram
     ax.set_title("TCP connection-start variability · 30-s configured beacon", weight="bold", pad=12)
     style_axes(ax)
     cap_by_jitter = capture_df.set_index("jitter_pct")
-    boot_by_jitter = boot.set_index("jitter_pct")
     footer_lines = [
         "Median CV: " + " / ".join(f"{medians[i]:.3f}" for i in range(3)),
         "IQR: " + " | ".join(f"{lo:.3f}–{hi:.3f}" for lo, hi in iqrs),
@@ -571,7 +580,6 @@ def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame, boot: pd.DataFram
     ax = fig.add_subplot(gs[0])
     y = np.arange(3)
     aps = [float(rows[n].pooled_oof_ap) for n in names]
-    fprs = [float(rows[n].fpr_at_0_5) for n in names]
     ax.barh(y, aps, color=colors, height=0.56)
     ax.set_yticks(y, ["Client bytes", "Duration", "Packet counts"])
     ax.invert_yaxis()
@@ -692,7 +700,8 @@ def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame, boot: pd.DataFram
              + "     IQR: " + " | ".join(f"{lo:.3f}–{hi:.3f}" for lo, hi in iqrs),
              ha="left", va="center", fontsize=8.1)
     fig.text(0.055, 0.238,
-             "C2 starts: 540 / 467 / 398     ·     intervals: 525 / 452 / 383",
+             "C2 starts: " + " / ".join(str(int(cap_by_jitter.loc[j, "c2_connection_starts"])) for j in order)
+             + "     ·     intervals: " + " / ".join(str(int(cap_by_jitter.loc[j, "interval_samples"])) for j in order),
              ha="left", va="center", fontsize=8.1)
     fig.text(0.535, 0.275,
              "12-cell AP ranges: " + " | ".join(
@@ -719,13 +728,13 @@ def make_figures(cvdf: pd.DataFrame, capture_df: pd.DataFrame, boot: pd.DataFram
 def write_validation_report(out_dir: Path, archive_sha: str, cells_report: dict[str, Any],
                             cvdf: pd.DataFrame, capture_df: pd.DataFrame,
                             boot: pd.DataFrame, ablation: pd.DataFrame,
-                            by_cell: pd.DataFrame, prevalence: dict[str, float],
+                            prevalence: dict[str, float],
                             bootstrap_resamples: int, bootstrap_seed: int) -> None:
     lines = [
         "# Reproduction and validation report",
         "",
         "## Provenance",
-        f"- Dataset: TQH-C2 v1.2.2, Testbed D; DOI https://doi.org/10.5281/zenodo.22732327.",
+        "- Dataset: TQH-C2 v1.2.2, Testbed D; DOI https://doi.org/10.5281/zenodo.22732327.",
         f"- Dataset archive SHA-256: `{archive_sha}`.",
         "- Dataset licence: CC BY 4.0. The dataset is not included in this repository.",
         "- UID join: label and Zeek connection records matched one-to-one within every cell.",
@@ -796,7 +805,7 @@ def main() -> int:
     parser.add_argument("--bootstrap-seed", type=int, default=BOOTSTRAP_SEED_DEFAULT)
     args = parser.parse_args()
     require(args.bootstrap_resamples >= 1_000, "Use at least 1,000 bootstrap resamples")
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    require(args.bootstrap_seed >= 0, "Bootstrap seed must be a non-negative integer")
 
     zf, archive_sha = validate_archive(args.labels_zip)
     try:
@@ -809,7 +818,8 @@ def main() -> int:
     boot = bootstrap_median_intervals(cvdf, args.bootstrap_resamples, args.bootstrap_seed)
     ablation, by_cell, oof = compute_feature_ablation(flows)
     prevalence = calculate_illustrative_precision(ablation)
-    make_figures(cvdf, capture_df, boot, ablation, by_cell, prevalence, args.out_dir)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    make_figures(cvdf, capture_df, ablation, by_cell, prevalence, args.out_dir)
 
     # Aggregate outputs only: no raw dataset archive is copied into this project.
     cvdf.to_csv(args.out_dir / "cv_by_victim.csv", index=False)
@@ -869,7 +879,7 @@ def main() -> int:
     }
     (args.out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     write_validation_report(args.out_dir, archive_sha, dataset_report, cvdf, capture_df,
-                            boot, ablation, by_cell, prevalence,
+                            boot, ablation, prevalence,
                             args.bootstrap_resamples, args.bootstrap_seed)
 
     print("VALIDATION PASSED")

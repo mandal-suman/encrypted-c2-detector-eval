@@ -48,13 +48,14 @@ README.md
 DECISION_RULE.md
 LICENSE
 CITATION.cff
-.gitignore
+SHA256SUMS.txt
 requirements.txt
 data/
   MANIFEST.md
 analysis/
   reproduce_analysis.py
   README.md
+  SEED_POLICY.md
   outputs/                 # generated summaries, figures and validation report
 ```
 
@@ -81,14 +82,15 @@ Generated outputs include:
 - `cv_by_victim.csv` — per-victim connection-start intervals, sample SD and CV;
 - `cv_summary.csv` — median, IQR and trace-level bootstrap interval by jitter condition;
 - `capture_summary.csv` — capture count, duration, connection starts and interval counts;
-- `ablation_summary.csv` — pooled out-of-fold AP, FPR/TPR at threshold 0.5, prevalence and no-skill AP;
-- `ablation_by_cell.csv` — per-cell AP values and ranges;
+- `ablation_summary.csv` — pooled out-of-fold AP, FPR/TPR at threshold 0.5, prevalence, no-skill AP, fold count, and held-out cell AP min/max ranges;
+- `ablation_by_cell.csv` — per-cell flow counts and average precision values;
+- `ablation_oof_predictions.csv` — row-indexed out-of-fold scores and predictions at threshold 0.5 (without source UIDs);
 - `metrics.json` and `validation_report.md`;
-- individual PNG/SVG figures and a combined two-panel PNG/SVG figure.
+- `figure1_connection_start_cv.{png,svg}`, `figure2_feature_ablation.{png,svg}`, and `combined_two_panel_results.{png,svg}`.
 
 ### Reproducibility seeds
 
-The secondary diagnostic uses fixed seeds: Logistic Regression `random_state=42`; trace-bootstrap resampling `20261231`; and deterministic plot-point jitter `20261231`. These seeds make this analysis reproducible; they are not a preregistered seed schedule for the future primary experiment. Primary experiment seeds and run manifests must be fixed and committed before primary test data are examined.
+The secondary diagnostic uses fixed seeds: Logistic Regression `random_state=42`; trace-bootstrap resampling `20261231` (default, 20,000 resamples; configurable via `--bootstrap-seed` and `--bootstrap-resamples`); and deterministic plot-point jitter `20261231`. See `analysis/SEED_POLICY.md` for details. These seeds make this analysis reproducible; they are not a preregistered seed schedule for the future primary experiment. Primary experiment seeds and run manifests must be fixed and committed before primary test data are examined.
 
 ## Research integrity
 
